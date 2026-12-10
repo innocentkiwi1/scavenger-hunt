@@ -228,6 +228,51 @@ render();
     a.href=url;a.download='index.html';a.style.cssText='position:fixed;left:-9999px';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),120000);
     const st=document.getElementById('editor-status');if(st)st.textContent='The latest index.html download should now be starting. Check your browser downloads.';
   };
+  // Password-protect opening Creator Studio. This is a casual access barrier only;
+  // a password embedded in a public HTML file is not strong security.
+  const originalToggleEditor=window.toggleEditor;
+  window.toggleEditor=function(){
+    const editor=document.getElementById('editor');
+    const isClosed=editor.classList.contains('hidden');
+    if(isClosed){
+      const entered=window.prompt('Enter the Creator Studio password:');
+      if(entered===null)return;
+      if(entered!=='030726'){window.alert('That password is not correct.');return;}
+    }
+    originalToggleEditor();
+  };
+
+  // Add a delete control to every question card.
+  window.deleteQuestion=function(i){
+    collect();
+    if(!Number.isInteger(i)||i<0||i>=config.stages.length)return;
+    const label=config.stages[i].title||`Question ${i+1}`;
+    if(!window.confirm(`Delete “${label}”? This cannot be undone.`))return;
+    config.stages.splice(i,1);
+    config.stages.forEach((stage,index)=>{stage.id=index+1;});
+    config=normalise(config);
+    window.buildEditor();
+    window.saveEditor(false,true);
+    const status=document.getElementById('editor-status');
+    if(status)status.textContent='Question deleted and changes saved.';
+  };
+  const buildWithDelete=window.buildEditor;
+  window.buildEditor=function(){
+    buildWithDelete();
+    const root=document.getElementById('editor-stages');
+    if(!root)return;
+    [...root.children].forEach((card,i)=>{
+      const header=card.firstElementChild;
+      if(header&&!header.querySelector('.delete-question-control')){
+        const button=document.createElement('button');
+        button.type='button';button.className='btn bg-rose-100 delete-question-control';
+        button.textContent='Delete';button.setAttribute('aria-label',`Delete question ${i+1}`);
+        button.addEventListener('click',()=>window.deleteQuestion(i));
+        header.appendChild(button);
+      }
+    });
+  };
+
   // Restore saved editor configuration (including a changed number of questions) after the page has loaded.
   db().then(database=>new Promise((resolve,reject)=>{const req=database.transaction('configs','readonly').objectStore('configs').get(BUILD_KEY);req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error);})).then(saved=>{
     if(saved&&saved._siteBuildId===BUILD_KEY&&Array.isArray(saved.stages)){config=normalise(saved);render();}
