@@ -399,4 +399,118 @@ render();
 })();
 </script>
 
+<script id="sound-effects-addon">
+/* Right / wrong answer sounds. Add files in Creator Studio. */
+(function () {
+  const MAX_BYTES = 2 * 1024 * 1024;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  let ctx = null, playing = null, lastWrongScan = 0;
+
+  // Phones only allow sound after a tap, so switch audio on at the first one.
+  function unlock() {
+    if (!AudioCtx) return;
+    if (!ctx) ctx = new AudioCtx();
+    if (ctx.state !== 'running') ctx.resume().catch(() => {});
+  }
+  ['pointerdown', 'touchend', 'keydown'].forEach(t => document.addEventListener(t, unlock, true));
+
+  async function play(src) {
+    if (!src) return;
+    try {
+      unlock();
+      const data = await (await fetch(src)).arrayBuffer();
+      const buffer = await new Promise((ok, no) => ctx.decodeAudioData(data, ok, no));
+      if (playing) { try { playing.stop(); } catch (e) {} }
+      playing = ctx.createBufferSource();
+      playing.buffer = buffer;
+      playing.connect(ctx.destination);
+      playing.start();
+    } catch (e) {
+      new Audio(src).play().catch(() => console.warn('Could not play that sound.', e));
+    }
+  }
+  // A question's own sound wins; otherwise use the sound for all questions.
+  const soundFor = (stage, key) => stage[key] || config[key] || '';
+
+  const originalFinish = window.finishStage;
+  window.finishStage = function (s) { play(soundFor(s, 'rightSound')); originalFinish(s); };
+
+  const originalSubmit = window.submitAnswer;
+  window.submitAnswer = function (e) {
+    const s = current(), expected = String(s.answer || '').trim();
+    const typed = document.getElementById('answer-input').value;
+    originalSubmit(e);
+    if (expected && clean(typed) !== clean(expected)) play(soundFor(s, 'wrongSound'));
+  };
+
+  // Wrong QR code. The camera reads it many times a second, so wait between plays.
+  const qrStatus = document.getElementById('qr-status');
+  if (qrStatus) new MutationObserver(() => {
+    if (qrStatus.textContent.startsWith('That QR code is not') && Date.now() - lastWrongScan > 3000) {
+      lastWrongScan = Date.now();
+      play(soundFor(current(), 'wrongSound'));
+    }
+  }).observe(qrStatus, { childList: true });
+
+  function soundField(getTarget, key, label) {
+    const box = document.createElement('div');
+    box.className = 'mt-3';
+    box.innerHTML = '<label class="small font-extrabold">' + label +
+      '<input type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg" class="block w-full mt-1 text-xs"></label>';
+    const value = getTarget()[key];
+    if (value) {
+      const player = document.createElement('audio');
+      player.controls = true; player.src = value; player.className = 'w-full mt-2';
+      const remove = document.createElement('button');
+      remove.type = 'button'; remove.className = 'small underline text-red-700 mt-1';
+      remove.textContent = 'Remove sound';
+      remove.onclick = () => { getTarget()[key] = ''; refresh('Sound removed.'); };
+      box.append(player, remove);
+    } else {
+      box.insertAdjacentHTML('beforeend', '<p class="small muted mt-1">No sound added yet.</p>');
+    }
+    box.querySelector('input').addEventListener('change', event => {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      if (!/^audio\//.test(file.type) && !/\.(mp3|m4a|wav|ogg)$/i.test(file.name)) { alert('Please choose an audio file.'); return; }
+      if (file.size > MAX_BYTES) { alert('That sound is over 2 MB. Please trim it to a few seconds.'); return; }
+      const reader = new FileReader();
+      reader.onload = () => { getTarget()[key] = String(reader.result); refresh('Sound added.'); };
+      reader.readAsDataURL(file);
+    });
+    return box;
+  }
+
+  function section(title, getTarget, rightLabel, wrongLabel) {
+    const el = document.createElement('div');
+    el.className = 'section';
+    el.innerHTML = '<p class="font-extrabold text-sm">' + title + '</p>';
+    el.append(soundField(getTarget, 'rightSound', rightLabel), soundField(getTarget, 'wrongSound', wrongLabel));
+    return el;
+  }
+
+  function addSoundControls() {
+    const root = document.getElementById('editor-stages');
+    if (!root) return;
+    const old = document.getElementById('global-sounds');
+    if (old) old.remove();
+    const all = section('Sounds for all questions', () => config, 'Right answer sound', 'Wrong answer sound');
+    all.id = 'global-sounds';
+    root.before(all);
+    [...root.children].forEach((card, i) => {
+      card.appendChild(section('Sounds for this question only (optional)', () => config.stages[i], 'Right answer sound', 'Wrong answer sound'));
+    });
+  }
+
+  const originalBuild = window.buildEditor;
+  window.buildEditor = function () { originalBuild(); addSoundControls(); };
+
+  function refresh(message) {
+    window.buildEditor();
+    window.saveEditor(false, true).then(() => {
+      document.getElementById('editor-status').textContent = message + ' Download the updated website to publish it.';
+    });
+  }
+})();
+</script>
 </body></html>
