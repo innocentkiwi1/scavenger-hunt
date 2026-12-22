@@ -30,7 +30,7 @@
  <div id="complete-screen" class="hidden text-center py-8"><div class="text-5xl mb-3">🏆</div><h2 class="display text-3xl font-bold">You did it!</h2><p id="complete-message" class="mt-3 whitespace-pre-wrap"></p></div>
  <div id="codes" class="section hidden"><p class="font-extrabold">Unlocked codes</p><div id="codes-list" class="flex flex-wrap gap-2 mt-2"></div></div>
 </section>
-<section id="editor" class="card mt-6">
+<section id="editor" class="card mt-6 hidden">
  <div class="flex justify-between items-center gap-3"><div><h2 class="display text-3xl font-bold">Creator Studio</h2><p class="muted text-sm">Edit the questions and upload your photos.</p></div><button class="btn bg-white" onclick="toggleEditor()">Close</button></div>
  <div class="section"><label class="font-extrabold text-sm">Hunt title</label><input id="edit-title" class="field mt-1"><label class="font-extrabold text-sm block mt-3">Completion message</label><textarea id="edit-completion" class="field mt-1" rows="2"></textarea></div>
  <div id="editor-stages"><div class="stage-editor"><div class="flex justify-between items-center gap-2"><h3 class="display text-xl font-bold">Stage 1</h3><span class="tag">Question 1</span><div class="question-order-controls flex gap-1 items-center"><button type="button" class="btn bg-white" disabled="" aria-label="Move question up">↑</button><button type="button" class="btn bg-white" aria-label="Move question down">↓</button></div><button type="button" class="btn bg-rose-100 delete-question-control" aria-label="Delete question 1">Delete</button></div>
@@ -332,4 +332,69 @@ render();
 })();
 
 </script>
+
+<script>
+/* Final reliability layer: serialize saves and wait for the save before exporting. */
+(function () {
+  const editor = document.getElementById('editor');
+  if (editor) editor.classList.add('hidden');
+
+  const originalSave = window.saveEditor;
+  let saveQueue = Promise.resolve();
+  let debounceTimer = null;
+
+  if (typeof originalSave === 'function') {
+    window.saveEditor = function(show = true, silent = false) {
+      const job = saveQueue.then(() => originalSave(show, silent));
+      saveQueue = job.catch(err => {
+        console.error('Scavenger Hunt save failed:', err);
+        const status = document.getElementById('editor-status');
+        if (status) status.textContent = 'Save failed. Please use Download updated website to make a backup.';
+      });
+      return job;
+    };
+  }
+
+  function scheduleSave() {
+    clearTimeout(debounceTimer);
+    const status = document.getElementById('editor-status');
+    if (status) status.textContent = 'Saving…';
+    debounceTimer = setTimeout(() => {
+      window.saveEditor(false, true).catch(() => {});
+    }, 500);
+  }
+
+  document.addEventListener('input', event => {
+    if (event.target.closest('#editor')) scheduleSave();
+  });
+  document.addEventListener('change', event => {
+    if (event.target.closest('#editor')) scheduleSave();
+  });
+  document.addEventListener('focusout', event => {
+    if (event.target.closest('#editor')) {
+      clearTimeout(debounceTimer);
+      window.saveEditor(false, true).catch(() => {});
+    }
+  });
+
+  const originalDownload = window.downloadWebsite;
+  if (typeof originalDownload === 'function') {
+    window.downloadWebsite = async function() {
+      clearTimeout(debounceTimer);
+      try {
+        await window.saveEditor(false, true);
+        await originalDownload();
+      } catch (err) {
+        console.error('Website export failed:', err);
+        const status = document.getElementById('editor-status');
+        if (status) status.textContent = 'Could not save before downloading. Please try again.';
+      }
+    };
+  }
+
+  // Keep the player as the initial view, including after a reload.
+  if (editor) editor.classList.add('hidden');
+})();
+</script>
+
 </body></html>
